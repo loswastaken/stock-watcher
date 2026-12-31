@@ -32,6 +32,11 @@ KEEP_CHANGED_EVENTS_PER_ITEM = 200
 KEEP_NOTIFICATIONS_PER_USER = 1000
 VALID_STATUSES = {"in_stock", "out_of_stock", "unknown", "error"}
 MAX_LABELS_IN_MESSAGE = 8
+# A check that keeps failing looks exactly like "never in stock" to the user, so say so once
+# per run of errors, and stop asking a store that keeps refusing at the full pace.
+FAILING_ALERT_AFTER = 12
+FAILING_SLOWDOWN_AFTER = 48
+FAILING_INTERVAL_SECONDS = 3600
 
 # Per-item mutual exclusion: item_id -> Event that is set when the running check finishes.
 _inflight: dict[int, asyncio.Event] = {}
@@ -285,6 +290,19 @@ def _apply_result(item_id: int, snap: _Snapshot, result: CheckResult, duration_m
             cart_url = (result.detail or {}).get("cart_url")
             if isinstance(cart_url, str) and cart_url.startswith(("http://", "https://")):
                 outcome.actions = ({"action": "view", "label": "Add to cart", "url": cart_url, "clear": True},)
+        elif result.status == "error" and item.consecutive_errors == FAILING_ALERT_AFTER and alerts_on:
+            # The item stays armed: this is not a restock alert.
+            tags = ("warning",)
+            notif = Notification(
+                user_id=item.user_id,
+                item_id=item.id,
+                title=f"Can't check stock: {item.name}"[:300],
+                message=(f"The last {FAILING_ALERT_AFTER} checks failed, so a restock would be missed. "
+                         f"{item.last_error}")[:500],
+                url=item.url,
+                image_url=item.image_url,
+                created_at=now,
+            )
 
         if notif is not None:
             db.add(notif)
@@ -411,16 +429,18 @@ def select_due_items() -> list[int]:
     floor = get_settings().min_interval_seconds
     with SessionLocal() as db:
         rows = db.execute(
-            select(Item.id, Item.last_checked_at, Item.interval_minutes).where(
+            select(Item.id, Item.last_checked_at, Item.interval_minutes, Item.consecutive_errors).where(
                 Item.enabled.is_(True), Item.purchased_at.is_(None)
             )
         ).all()
     due: list[int] = []
-    for item_id, last, interval in rows:
+    for item_id, last, interval, errors in rows:
         if last is None:
             due.append(item_id)
             continue
         seconds = max((interval or 2) * 60, floor)
+        if (errors or 0) >= FAILING_SLOWDOWN_AFTER:
+            seconds = max(seconds, FAILING_INTERVAL_SECONDS)
         if now >= last + timedelta(seconds=seconds + _jitter_seconds(item_id)):
             due.append(item_id)
     return due
