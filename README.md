@@ -179,6 +179,8 @@ Set `BROWSER_CDP_URL: "http://chromium:9223"` on `stock-watcher`, recreate both,
 - **Price limit** (per item): in stock above your limit doesn't alert; dropping under it does.
 - **Official seller only** (Amazon, Walmart, Target, Best Buy, Newegg, Sam's Club; on by default): marketplace-only
   offers count as out of stock.
+- **Checks that keep failing**: after 12 failed checks in a row you get one "Can't check stock" alert (the item stays
+  armed). After 48 it is retried once an hour until a check works again.
 - **Mute a store** on the **Stores** page to stop its alerts without deleting items.
 - **Browser notifications** (Settings → Notifications) pop up on your computer while Stock Watcher is open in a
   tab. They need the https address. Use ntfy for alerts when the app isn't open.
